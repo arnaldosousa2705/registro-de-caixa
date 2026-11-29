@@ -1,6 +1,7 @@
 import pytest
 from datetime import date, datetime, timedelta
 from werkzeug.security import generate_password_hash
+from conftest import app
 from extensions import db
 from models.user import User
 from models.daily_register import DailyRegister, brazil_now
@@ -470,3 +471,27 @@ def test_relatorios_rejeitam_parametros_invalidos(client, auth_headers):
     assert client.get('/reports/monthly?year=1999&month=1', headers=auth_headers).status_code == 400
     assert client.get('/reports/yearly?year=abc', headers=auth_headers).status_code == 400
     assert client.get('/reports/daily?date=ontem', headers=auth_headers).status_code == 400
+
+def test_nao_abre_novo_caixa_enquanto_o_de_ontem_esta_aberto(client, auth_headers, app):
+    ontem = brazil_now().date() - timedelta(days=1)
+    with app.app_context():
+        db.session.add(DailyRegister(date=ontem, status='aberto'))
+        db.session.commit()
+
+    resposta = client.post('/daily/open', headers=auth_headers)
+
+    assert resposta.status_code == 400
+
+
+def test_venda_entra_no_caixa_esquecido_aberto(client, auth_headers, app):
+    ontem = brazil_now().date() - timedelta(days=1)
+    with app.app_context():
+        caixa = DailyRegister(date=ontem, status='aberto')
+        db.session.add(caixa)
+        db.session.commit()
+        caixa_id = caixa.id
+
+    client.post('/sales', headers=auth_headers, json={"amount": 10.0, "payment_method": "pix"})
+
+    dados = client.get(f'/sales?daily_register_id={caixa_id}', headers=auth_headers).get_json()
+    assert len(dados["sales"]) == 1
