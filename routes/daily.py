@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required
 from extensions import db
 from models.daily_register import DailyRegister, brazil_now
@@ -8,14 +8,17 @@ from models.withdrawal import Withdrawal
 # Cria o Blueprint do Caixa
 daily_bp = Blueprint('daily', __name__)
 
+
+def buscar_caixa_aberto():
+    # Qualquer caixa aberto, de qualquer data (cobre o caixa esquecido de ontem)
+    return DailyRegister.query.filter_by(status='aberto').order_by(DailyRegister.id.desc()).first()
+
+
 @daily_bp.route('/daily/open', methods=['POST'])
 @jwt_required()
 def open_daily():
-    # 1. Verificar se já existe caixa aberto
-    caixa_aberto = DailyRegister.query.filter_by(
-        status='aberto',
-        date=brazil_now().date()
-    ).first()
+    # 1. Verificar se já existe caixa aberto (de qualquer data)
+    caixa_aberto = buscar_caixa_aberto()
     if caixa_aberto:
         return jsonify({"error": "Já existe um caixa aberto."}), 400
 
@@ -25,12 +28,12 @@ def open_daily():
     db.session.flush()   # dá ID ao objeto sem commitar ainda
 
     # 3. Adotar vendas pendentes
-    vendas_pendentes = Sale.query.filter(Sale.daily_register_id == None).all()
+    vendas_pendentes = Sale.query.filter(Sale.daily_register_id.is_(None)).all()
     for venda in vendas_pendentes:
         venda.daily_register_id = novo_caixa.id
 
     # 4. Adotar retiradas pendentes
-    retiradas_pendentes = Withdrawal.query.filter(Withdrawal.daily_register_id == None).all()
+    retiradas_pendentes = Withdrawal.query.filter(Withdrawal.daily_register_id.is_(None)).all()
     for retirada in retiradas_pendentes:
         retirada.daily_register_id = novo_caixa.id
 
@@ -45,13 +48,11 @@ def open_daily():
         "adopted_withdrawals": len(retiradas_pendentes)
     }), 201
 
+
 @daily_bp.route('/daily/close', methods=['POST'])
 @jwt_required()
 def close_daily():
-    caixa_aberto = DailyRegister.query.filter_by(
-        status='aberto',
-        date=brazil_now().date()
-    ).first()
+    caixa_aberto = buscar_caixa_aberto()
     if not caixa_aberto:
         return jsonify({"error": "Não existe caixa aberto."}), 400
 
@@ -78,13 +79,11 @@ def close_daily():
         "net_total": liquido
     }), 200
 
+
 @daily_bp.route('/daily/status', methods=['GET'])
 @jwt_required()
 def daily_status():
-    caixa_aberto = DailyRegister.query.filter_by(
-        status='aberto',
-        date=brazil_now().date()
-    ).first()
+    caixa_aberto = buscar_caixa_aberto()
     if not caixa_aberto:
         return jsonify({"status": "fechado", "message": "Nenhum caixa aberto no momento."}), 200
     return jsonify({

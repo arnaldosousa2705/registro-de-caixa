@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 from extensions import db
 from models.withdrawal import Withdrawal
-from models.daily_register import DailyRegister, brazil_now
+from models.daily_register import DailyRegister
 
 withdrawals_bp = Blueprint('withdrawals', __name__)
 
@@ -18,12 +18,9 @@ def create_withdrawal():
     reason = data.get('reason')
     if not reason or not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
         return jsonify({"error": "Motivo inválido."}), 400
-    
-    caixa_aberto = DailyRegister.query.filter_by(
-        status='aberto',
-        date=brazil_now().date()
-    ).first()
-    
+
+    caixa_aberto = DailyRegister.query.filter_by(status='aberto').order_by(DailyRegister.id.desc()).first()
+
     new_withdrawal = Withdrawal(
         amount=amount,
         reason=reason.strip(),
@@ -74,7 +71,7 @@ def update_withdrawal(withdrawal_id):
 @withdrawals_bp.route('/withdrawals/<int:withdrawal_id>', methods=['DELETE'])
 @jwt_required()
 def delete_withdrawal(withdrawal_id):
-    retirada = Withdrawal.query.get(withdrawal_id)
+    retirada = db.session.get(Withdrawal, withdrawal_id)
     if not retirada:
         return jsonify({"error": "Retirada não encontrada."}), 404
 

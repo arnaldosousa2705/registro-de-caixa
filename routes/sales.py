@@ -22,10 +22,7 @@ def create_sale():
     if amount is None or not isinstance(amount, (int, float)) or amount <= 0:
         return jsonify({"error": "Valor inválido. Deve ser um número maior que zero."}), 400
 
-    caixa_aberto = DailyRegister.query.filter_by(
-        status='aberto',
-        date=brazil_now().date()
-    ).first()
+    caixa_aberto = DailyRegister.query.filter_by(status='aberto').order_by(DailyRegister.id.desc()).first()
     new_sale = Sale(
         amount=amount,
         payment_method=data.get('payment_method'),
@@ -105,7 +102,7 @@ def get_sales():
             "reason": withdrawal.reason
         } for withdrawal in withdrawals],
         "total_withdrawals": total_withdrawals,
-                "pending_sales": [{
+        "pending_sales": [{
             "id": sale.id,
             "date": sale.date.strftime('%d-%m-%Y %H:%M:%S'),
             "amount": sale.amount,
@@ -117,14 +114,13 @@ def get_sales():
             "amount": withdrawal.amount,
             "reason": withdrawal.reason
         } for withdrawal in pending_withdrawals],
-        
         "net_total": net_total
     }), 200
 
 @sales_bp.route('/sales/<int:sale_id>', methods=['PUT'])
 @jwt_required()
 def update_sale(sale_id):
-    venda = Sale.query.get(sale_id)
+    venda = db.session.get(Sale, sale_id)
     if not venda:
         return jsonify({"error": "Venda não encontrada."}), 404
 
@@ -157,7 +153,7 @@ def update_sale(sale_id):
 @sales_bp.route('/sales/<int:sale_id>', methods=['DELETE'])
 @jwt_required()
 def delete_sale(sale_id):
-    venda = Sale.query.get(sale_id)
+    venda = db.session.get(Sale, sale_id)
     if not venda:
         return jsonify({"error": "Venda não encontrada."}), 404
 
