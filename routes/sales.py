@@ -47,6 +47,9 @@ def get_sales():
     requested_date = request.args.get('date')
     requested_register_id = request.args.get('daily_register_id')
 
+    pending_sales = []
+    pending_withdrawals = []
+
     if requested_register_id:
         try:
             requested_register_id = int(requested_register_id)
@@ -78,6 +81,10 @@ def get_sales():
         sales = Sale.query.filter(Sale.daily_register_id.in_(ids_caixas)).order_by(Sale.id.desc()).all()
         withdrawals = Withdrawal.query.filter(Withdrawal.daily_register_id.in_(ids_caixas)).order_by(Withdrawal.id.desc()).all()
 
+    if target_date == brazil_now().date():
+        pending_sales = Sale.query.filter(Sale.daily_register_id.is_(None)).order_by(Sale.id.desc()).all()
+        pending_withdrawals = Withdrawal.query.filter(Withdrawal.daily_register_id.is_(None)).order_by(Withdrawal.id.desc()).all()
+
     total_sales = sum(sale.amount for sale in sales)
     total_withdrawals = sum(withdrawal.amount for withdrawal in withdrawals)
     net_total = total_sales - total_withdrawals
@@ -98,6 +105,19 @@ def get_sales():
             "reason": withdrawal.reason
         } for withdrawal in withdrawals],
         "total_withdrawals": total_withdrawals,
+                "pending_sales": [{
+            "id": sale.id,
+            "date": sale.date.strftime('%d-%m-%Y %H:%M:%S'),
+            "amount": sale.amount,
+            "payment_method": sale.payment_method
+        } for sale in pending_sales],
+        "pending_withdrawals": [{
+            "id": withdrawal.id,
+            "date": withdrawal.date.strftime('%d-%m-%Y %H:%M:%S'),
+            "amount": withdrawal.amount,
+            "reason": withdrawal.reason
+        } for withdrawal in pending_withdrawals],
+        
         "net_total": net_total
     }), 200
 

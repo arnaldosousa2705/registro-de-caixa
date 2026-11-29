@@ -5,25 +5,10 @@ from extensions import db
 from models.daily_register import DailyRegister, brazil_now
 from models.sale import Sale
 from models.withdrawal import Withdrawal
-
-# Precisamos importar o admin_required. 
-# Para evitar import circular, vamos mover o admin_required para cá ou criar um arquivo separado. 
-# Por enquanto, vamos importar do app.py (mas faremos isso com cuidado).
-# Na verdade, para evitar problemas, vamos recriar o decorator aqui:
-from flask_jwt_extended import verify_jwt_in_request, get_jwt
-from functools import wraps
-
-def admin_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        verify_jwt_in_request()
-        claims = get_jwt()
-        if claims.get("role") != "admin":
-            return jsonify({"error": "Acesso restrito a administradores."}), 403
-        return fn(*args, **kwargs)
-    return wrapper
+from utils.decorators import admin_required
 
 reports_bp = Blueprint('reports', __name__)
+
 
 @reports_bp.route('/reports/monthly', methods=['GET'])
 @admin_required
@@ -68,6 +53,7 @@ def report_monthly():
         "net_total": total_sales - total_withdrawals
     }), 200
 
+
 @reports_bp.route('/reports/yearly', methods=['GET'])
 @admin_required
 def report_yearly():
@@ -103,6 +89,7 @@ def report_yearly():
         "net_total": total_sales - total_withdrawals
     }), 200
 
+
 @reports_bp.route('/reports/daily', methods=['GET'])
 @admin_required
 def report_daily():
@@ -119,7 +106,7 @@ def report_daily():
         return jsonify({"error": "Data inválida. Use o formato YYYY-MM-DD."}), 400
 
     caixas_do_dia = DailyRegister.query.filter_by(date=target_date).order_by(DailyRegister.opened_at).all()
-    
+
     registers = []
     for caixa in caixas_do_dia:
         vendas = Sale.query.filter_by(daily_register_id=caixa.id).all()
