@@ -18,7 +18,7 @@ from routes.daily import daily_bp
 from routes.sales import sales_bp
 from routes.withdrawals import withdrawals_bp
 from routes.reports import reports_bp
-
+from utils.caixa import fechar_caixas_vencidos
 
 
 app = Flask(__name__)
@@ -34,6 +34,10 @@ app.register_blueprint(daily_bp)
 app.register_blueprint(sales_bp)
 app.register_blueprint(withdrawals_bp)
 app.register_blueprint(reports_bp)
+
+@app.before_request
+def fechar_caixas_vencidos_antes_da_requisicao():
+    fechar_caixas_vencidos()
 
 
 @app.cli.command("create-admin")

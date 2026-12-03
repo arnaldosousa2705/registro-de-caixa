@@ -1,7 +1,6 @@
 import pytest
 from datetime import date, datetime, timedelta
 from werkzeug.security import generate_password_hash
-from conftest import app
 from extensions import db
 from models.user import User
 from models.daily_register import DailyRegister, brazil_now
@@ -38,8 +37,17 @@ def _criar_caixa_com_venda(app, dia, valor):
         db.session.commit()
 
 
+def _criar_caixa_aberto_de_ontem(app):
+    ontem = brazil_now().date() - timedelta(days=1)
+    with app.app_context():
+        caixa = DailyRegister(date=ontem, status='aberto')
+        db.session.add(caixa)
+        db.session.commit()
+        return caixa.id, ontem
+
+
 # ===============================================================
-# BÁSICO (seus testes originais)
+# BÁSICO
 # ===============================================================
 
 def test_se_o_servidor_esta_de_pe(client):
@@ -258,23 +266,46 @@ def test_status_do_caixa_fechado_e_aberto(client, auth_headers):
 
 
 # ===============================================================
-# CENÁRIO 4: caixa esquecido aberto (deve FALHAR até corrigirmos o bug)
+# CENÁRIO 4: fechamento automático de caixa de dia anterior
 # ===============================================================
 
-def test_caixa_esquecido_aberto_de_ontem_continua_visivel_e_fechavel(client, auth_headers, app):
-    ontem = brazil_now().date() - timedelta(days=1)
-    with app.app_context():
-        caixa = DailyRegister(date=ontem, status='aberto')
-        db.session.add(caixa)
-        db.session.commit()
-        caixa_id = caixa.id
+def test_caixa_de_ontem_fecha_sozinho(client, auth_headers, app):
+    caixa_id, ontem = _criar_caixa_aberto_de_ontem(app)
 
     status = client.get('/daily/status', headers=auth_headers).get_json()
-    assert status["status"] == "aberto"
-    assert status["id"] == caixa_id
 
-    fechamento = client.post('/daily/close', headers=auth_headers)
-    assert fechamento.status_code == 200
+    assert status["status"] == "fechado"
+    with app.app_context():
+        caixa = db.session.get(DailyRegister, caixa_id)
+        assert caixa.status == 'fechado'
+        assert caixa.closed_at == datetime(ontem.year, ontem.month, ontem.day, 23, 59, 59)
+
+
+def test_pode_abrir_novo_caixa_depois_do_fechamento_automatico(client, auth_headers, app):
+    _criar_caixa_aberto_de_ontem(app)
+
+    resposta = client.post('/daily/open', headers=auth_headers)
+
+    assert resposta.status_code == 201
+
+
+def test_venda_depois_da_virada_fica_pendente(client, auth_headers, app):
+    caixa_id, _ = _criar_caixa_aberto_de_ontem(app)
+
+    client.post('/sales', headers=auth_headers, json={"amount": 10.0, "payment_method": "pix"})
+
+    hoje = client.get('/sales', headers=auth_headers).get_json()
+    assert len(hoje["pending_sales"]) == 1
+    antigo = client.get(f'/sales?daily_register_id={caixa_id}', headers=auth_headers).get_json()
+    assert antigo["sales"] == []
+
+
+def test_caixa_de_hoje_nao_fecha_sozinho(client, auth_headers):
+    client.post('/daily/open', headers=auth_headers)
+
+    status = client.get('/daily/status', headers=auth_headers).get_json()
+
+    assert status["status"] == "aberto"
 
 
 # ===============================================================
@@ -471,27 +502,3 @@ def test_relatorios_rejeitam_parametros_invalidos(client, auth_headers):
     assert client.get('/reports/monthly?year=1999&month=1', headers=auth_headers).status_code == 400
     assert client.get('/reports/yearly?year=abc', headers=auth_headers).status_code == 400
     assert client.get('/reports/daily?date=ontem', headers=auth_headers).status_code == 400
-
-def test_nao_abre_novo_caixa_enquanto_o_de_ontem_esta_aberto(client, auth_headers, app):
-    ontem = brazil_now().date() - timedelta(days=1)
-    with app.app_context():
-        db.session.add(DailyRegister(date=ontem, status='aberto'))
-        db.session.commit()
-
-    resposta = client.post('/daily/open', headers=auth_headers)
-
-    assert resposta.status_code == 400
-
-
-def test_venda_entra_no_caixa_esquecido_aberto(client, auth_headers, app):
-    ontem = brazil_now().date() - timedelta(days=1)
-    with app.app_context():
-        caixa = DailyRegister(date=ontem, status='aberto')
-        db.session.add(caixa)
-        db.session.commit()
-        caixa_id = caixa.id
-
-    client.post('/sales', headers=auth_headers, json={"amount": 10.0, "payment_method": "pix"})
-
-    dados = client.get(f'/sales?daily_register_id={caixa_id}', headers=auth_headers).get_json()
-    assert len(dados["sales"]) == 1
