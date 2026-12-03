@@ -502,3 +502,166 @@ def test_relatorios_rejeitam_parametros_invalidos(client, auth_headers):
     assert client.get('/reports/monthly?year=1999&month=1', headers=auth_headers).status_code == 400
     assert client.get('/reports/yearly?year=abc', headers=auth_headers).status_code == 400
     assert client.get('/reports/daily?date=ontem', headers=auth_headers).status_code == 400
+
+    # ===============================================================
+# GESTÃO DE USUÁRIOS: campos novos
+# ===============================================================
+
+def test_novos_campos_tem_valores_padrao(app):
+    with app.app_context():
+        user = User(email="novo@teste.com", password_hash="x", role="funcionario")
+        venda = Sale(amount=10.0, payment_method="pix")
+        db.session.add_all([user, venda])
+        db.session.commit()
+
+        assert user.active is True
+        assert venda.user_id is None
+
+        # ===============================================================
+# GESTÃO DE USUÁRIOS E AUTORIA
+# ===============================================================
+
+def _novo_usuario(client, headers, email="novo@teste.com", senha="123456", role="funcionario"):
+    return client.post('/users', headers=headers,
+                       json={"email": email, "password": senha, "role": role})
+
+
+def _id_do_usuario(app, email):
+    with app.app_context():
+        return User.query.filter_by(email=email).first().id
+
+
+def test_admin_cria_funcionario_e_ele_consegue_logar(client, auth_headers):
+    resposta = _novo_usuario(client, auth_headers)
+
+    assert resposta.status_code == 201
+    dados = resposta.get_json()
+    assert dados["role"] == "funcionario"
+    assert dados["active"] is True
+    assert "password_hash" not in dados
+
+    login = client.post('/login', json={"email": "novo@teste.com", "password": "123456"})
+    assert login.status_code == 200
+    assert login.get_json()["role"] == "funcionario"
+
+
+def test_admin_cria_outro_admin(client, auth_headers):
+    resposta = _novo_usuario(client, auth_headers, email="admin2@teste.com", role="admin")
+
+    assert resposta.status_code == 201
+    login = client.post('/login', json={"email": "admin2@teste.com", "password": "123456"})
+    assert login.get_json()["role"] == "admin"
+
+
+def test_funcionario_nao_gerencia_usuarios(client, funcionario_headers):
+    assert client.get('/users', headers=funcionario_headers).status_code == 403
+    assert _novo_usuario(client, funcionario_headers).status_code == 403
+    assert client.post('/users/1/deactivate', headers=funcionario_headers).status_code == 403
+
+
+def test_rotas_de_usuarios_exigem_token(client):
+    assert client.get('/users').status_code == 401
+    assert client.post('/users', json={"email": "a@b.com", "password": "123456"}).status_code == 401
+
+
+def test_criacao_de_usuario_valida_dados(client, auth_headers):
+    casos = [
+        {"password": "123456"},
+        {"email": "sem-arroba", "password": "123456"},
+        {"email": "a@b", "password": "123456"},
+        {"email": "ok@teste.com"},
+        {"email": "ok@teste.com", "password": "12345"},
+        {"email": "ok@teste.com", "password": "123456", "role": "dono"},
+    ]
+    for corpo in casos:
+        resposta = client.post('/users', headers=auth_headers, json=corpo)
+        assert resposta.status_code == 400, corpo
+
+    assert client.post('/users', headers=auth_headers).status_code == 400
+
+
+def test_email_duplicado_e_recusado(client, auth_headers):
+    assert _novo_usuario(client, auth_headers).status_code == 201
+    assert _novo_usuario(client, auth_headers).status_code == 400
+
+
+def test_lista_de_usuarios_nao_expoe_senha(client, auth_headers):
+    resposta = client.get('/users', headers=auth_headers)
+
+    assert resposta.status_code == 200
+    usuarios = resposta.get_json()
+    assert any(u["email"] == "admin@teste.com" for u in usuarios)
+    for u in usuarios:
+        assert "password_hash" not in u
+        assert "password" not in u
+
+
+def test_desativar_bloqueia_login_e_token_existente(client, auth_headers, funcionario_headers, app):
+    func_id = _id_do_usuario(app, "func@teste.com")
+    assert client.get('/daily/status', headers=funcionario_headers).status_code == 200
+
+    resposta = client.post(f'/users/{func_id}/deactivate', headers=auth_headers)
+    assert resposta.status_code == 200
+    assert resposta.get_json()["active"] is False
+
+    # Token que ainda estava válido deixa de funcionar na hora
+    assert client.get('/daily/status', headers=funcionario_headers).status_code == 401
+    # E o login é recusado
+    login = client.post('/login', json={"email": "func@teste.com", "password": "123456"})
+    assert login.status_code == 403
+
+
+def test_reativar_usuario_devolve_o_acesso(client, auth_headers, funcionario_headers, app):
+    func_id = _id_do_usuario(app, "func@teste.com")
+    client.post(f'/users/{func_id}/deactivate', headers=auth_headers)
+
+    resposta = client.post(f'/users/{func_id}/activate', headers=auth_headers)
+
+    assert resposta.status_code == 200
+    login = client.post('/login', json={"email": "func@teste.com", "password": "123456"})
+    assert login.status_code == 200
+
+
+def test_admin_nao_desativa_a_si_mesmo(client, auth_headers):
+    resposta = client.post('/users/1/deactivate', headers=auth_headers)
+
+    assert resposta.status_code == 400
+    assert "si mesmo" in resposta.get_json()["error"]
+
+
+def test_desativar_usuario_inexistente_da_404(client, auth_headers):
+    assert client.post('/users/9999/deactivate', headers=auth_headers).status_code == 404
+    assert client.post('/users/9999/activate', headers=auth_headers).status_code == 404
+
+
+def test_venda_guarda_o_autor_do_token_e_ignora_o_corpo(client, funcionario_headers, app):
+    # O corpo tenta se passar pelo usuário 1 (admin)
+    client.post('/sales', headers=funcionario_headers,
+                json={"amount": 10.0, "payment_method": "pix", "user_id": 1})
+
+    func_id = _id_do_usuario(app, "func@teste.com")
+    with app.app_context():
+        venda = Sale.query.first()
+        assert venda.user_id == func_id
+        assert venda.user_id != 1
+
+
+def test_retirada_guarda_o_autor_do_token_e_ignora_o_corpo(client, funcionario_headers, app):
+    client.post('/withdrawals', headers=funcionario_headers,
+                json={"amount": 5.0, "reason": "Troco", "user_id": 1})
+
+    func_id = _id_do_usuario(app, "func@teste.com")
+    with app.app_context():
+        retirada = Withdrawal.query.first()
+        assert retirada.user_id == func_id
+        assert retirada.user_id != 1
+
+
+def test_listas_mostram_o_autor(client, funcionario_headers):
+    client.post('/sales', headers=funcionario_headers, json={"amount": 10.0, "payment_method": "pix"})
+    client.post('/withdrawals', headers=funcionario_headers, json={"amount": 5.0, "reason": "Troco"})
+
+    dados = client.get('/sales', headers=funcionario_headers).get_json()
+
+    assert dados["pending_sales"][0]["user"] == "func@teste.com"
+    assert dados["pending_withdrawals"][0]["user"] == "func@teste.com"

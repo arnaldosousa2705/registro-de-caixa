@@ -9,3 +9,5 @@ class Withdrawal(db.Model):
     daily_register_id = db.Column(
         db.Integer, db.ForeignKey('daily_register.id', name='fk_withdrawal_daily_register'), nullable=True)
     daily_register = db.relationship('DailyRegister', backref='withdrawals')
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', name='fk_withdrawal_user'), nullable=True)
+    user = db.relationship('User')

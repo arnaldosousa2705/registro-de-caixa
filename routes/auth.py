@@ -20,6 +20,8 @@ def login():
 
     user = User.query.filter_by(email=email).first()
     if user and check_password_hash(user.password_hash, password):
+        if not user.active:
+            return jsonify({"error": "Usuário desativado. Fale com o administrador."}), 403
         token = create_access_token(
             identity=str(user.id),
             additional_claims={"role": user.role}

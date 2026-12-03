@@ -1,16 +1,17 @@
 from dotenv import load_dotenv
 load_dotenv() # Carrega as variáveis do arquivo .env
-from flask import Flask, request, jsonify 
+from flask import Flask, jsonify
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash
 import click
-from flask_jwt_extended import create_access_token 
+from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
 from extensions import db, migrate, jwt
 from config import DevelopmentConfig
 from models.user import User
 from models.daily_register import DailyRegister, brazil_now
 from models.sale import Sale
 from models.withdrawal import Withdrawal
+from utils.caixa import fechar_caixas_vencidos
 
 # Imports dos Blueprints
 from routes.auth import auth_bp
@@ -18,7 +19,7 @@ from routes.daily import daily_bp
 from routes.sales import sales_bp
 from routes.withdrawals import withdrawals_bp
 from routes.reports import reports_bp
-from utils.caixa import fechar_caixas_vencidos
+from routes.users import users_bp
 
 
 app = Flask(__name__)
@@ -34,6 +35,25 @@ app.register_blueprint(daily_bp)
 app.register_blueprint(sales_bp)
 app.register_blueprint(withdrawals_bp)
 app.register_blueprint(reports_bp)
+app.register_blueprint(users_bp)
+
+
+@app.before_request
+def verificar_usuario_ativo():
+    # Barra quem foi desativado, mesmo com token ainda válido
+    try:
+        verify_jwt_in_request(optional=True)
+    except Exception:
+        return None  # token inválido ou expirado: a própria rota devolve 401
+
+    identidade = get_jwt_identity()
+    if identidade is None:
+        return None
+
+    user = db.session.get(User, int(identidade))
+    if user is None or not user.active:
+        return jsonify({"error": "Usuário desativado ou inexistente."}), 401
+
 
 @app.before_request
 def fechar_caixas_vencidos_antes_da_requisicao():
@@ -44,7 +64,14 @@ def fechar_caixas_vencidos_antes_da_requisicao():
 @click.argument("email")
 @click.argument("password")
 def create_admin(email, password):
-    if User.query.filter_by(email=email).first():
+    existente = User.query.filter_by(email=email).first()
+    if existente:
+        if not existente.active:
+            existente.active = True
+            existente.role = 'admin'
+            db.session.commit()
+            print(f"Usuário reativado como administrador: {email}")
+            return
         print(f"Usuário com email {email} já existe.")
         return
 
@@ -68,6 +95,18 @@ def create_user(email, password, role):
     db.session.add(new_user)
     db.session.commit()
     print(f"Usuário criado: {email} ({role})")
+
+@app.cli.command("reset-password")
+@click.argument("email")
+@click.argument("password")
+def reset_password(email, password):
+    user = User.query.filter_by(email=email).first()
+    if not user:
+        print(f"Usuário {email} não encontrado.")
+        return
+    user.password_hash = generate_password_hash(password)
+    db.session.commit()
+    print(f"Senha redefinida para {email}.")
 
 if __name__ == '__main__':
     app.run(debug=True)

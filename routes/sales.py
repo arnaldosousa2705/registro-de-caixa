@@ -1,5 +1,5 @@
 from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity
 from datetime import datetime
 from extensions import db
 from models.sale import Sale
@@ -7,6 +7,11 @@ from models.withdrawal import Withdrawal
 from models.daily_register import DailyRegister, brazil_now
 
 sales_bp = Blueprint('sales', __name__)
+
+
+def autor(item):
+    return item.user.email if item.user else None
+
 
 @sales_bp.route('/sales', methods=['POST'])
 @jwt_required()
@@ -26,7 +31,8 @@ def create_sale():
     new_sale = Sale(
         amount=amount,
         payment_method=data.get('payment_method'),
-        daily_register_id=caixa_aberto.id if caixa_aberto else None
+        daily_register_id=caixa_aberto.id if caixa_aberto else None,
+        user_id=int(get_jwt_identity())
     )
     db.session.add(new_sale)
     db.session.commit()
@@ -35,7 +41,8 @@ def create_sale():
         "id": new_sale.id,
         "date": new_sale.date.strftime('%d-%m-%Y %H:%M:%S'),
         "amount": new_sale.amount,
-        "payment_method": new_sale.payment_method
+        "payment_method": new_sale.payment_method,
+        "user": autor(new_sale)
     }), 201
 
 @sales_bp.route('/sales', methods=['GET'])
@@ -92,27 +99,31 @@ def get_sales():
             "id": sale.id,
             "date": sale.date.strftime('%d-%m-%Y %H:%M:%S'),
             "amount": sale.amount,
-            "payment_method": sale.payment_method
+            "payment_method": sale.payment_method,
+            "user": autor(sale)
         } for sale in sales],
         "total_sales": total_sales,
         "withdrawals": [{
             "id": withdrawal.id,
             "date": withdrawal.date.strftime('%d-%m-%Y %H:%M:%S'),
             "amount": withdrawal.amount,
-            "reason": withdrawal.reason
+            "reason": withdrawal.reason,
+            "user": autor(withdrawal)
         } for withdrawal in withdrawals],
         "total_withdrawals": total_withdrawals,
         "pending_sales": [{
             "id": sale.id,
             "date": sale.date.strftime('%d-%m-%Y %H:%M:%S'),
             "amount": sale.amount,
-            "payment_method": sale.payment_method
+            "payment_method": sale.payment_method,
+            "user": autor(sale)
         } for sale in pending_sales],
         "pending_withdrawals": [{
             "id": withdrawal.id,
             "date": withdrawal.date.strftime('%d-%m-%Y %H:%M:%S'),
             "amount": withdrawal.amount,
-            "reason": withdrawal.reason
+            "reason": withdrawal.reason,
+            "user": autor(withdrawal)
         } for withdrawal in pending_withdrawals],
         "net_total": net_total
     }), 200
@@ -147,7 +158,8 @@ def update_sale(sale_id):
         "id": venda.id,
         "date": venda.date.strftime('%d-%m-%Y %H:%M:%S'),
         "amount": venda.amount,
-        "payment_method": venda.payment_method
+        "payment_method": venda.payment_method,
+        "user": autor(venda)
     }), 200
 
 @sales_bp.route('/sales/<int:sale_id>', methods=['DELETE'])
