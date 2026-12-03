@@ -1,6 +1,6 @@
 from dotenv import load_dotenv
 load_dotenv() # Carrega as variáveis do arquivo .env
-from flask import Flask, jsonify
+from flask import Flask, request, jsonify
 from flask_cors import CORS
 from werkzeug.security import generate_password_hash
 import click
@@ -40,13 +40,17 @@ app.register_blueprint(users_bp)
 
 @app.before_request
 def verificar_usuario_ativo():
+    # Consultas OPTIONS (preflight do CORS) não levam token: deixa passar
+    if request.method == 'OPTIONS':
+        return None
+
     # Barra quem foi desativado, mesmo com token ainda válido
     try:
         verify_jwt_in_request(optional=True)
+        identidade = get_jwt_identity()
     except Exception:
-        return None  # token inválido ou expirado: a própria rota devolve 401
+        return None  # sem token, inválido ou expirado: a própria rota decide
 
-    identidade = get_jwt_identity()
     if identidade is None:
         return None
 

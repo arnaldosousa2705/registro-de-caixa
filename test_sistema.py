@@ -665,3 +665,12 @@ def test_listas_mostram_o_autor(client, funcionario_headers):
 
     assert dados["pending_sales"][0]["user"] == "func@teste.com"
     assert dados["pending_withdrawals"][0]["user"] == "func@teste.com"
+
+    def test_preflight_cors_nao_quebra_o_login(client):
+        resposta = client.options('/login', headers={
+        'Origin': 'http://localhost:5173',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type'
+        })
+
+        assert resposta.status_code in (200, 204)
